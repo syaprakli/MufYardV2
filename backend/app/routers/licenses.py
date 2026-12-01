@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Header
 from typing import Any, Dict, List, Optional
+import hmac
+import os
 from app.services.profile_service import ProfileService
 from app.lib.auth import get_current_user, require_founder_admin
 import logging
@@ -13,6 +15,22 @@ class LicenseKeyPayload(BaseModel):
     license_key: Optional[str] = None
 
 router = APIRouter(tags=["Licenses"])
+
+
+@router.get("/center-summary")
+async def license_center_summary(x_center_secret: Optional[str] = Header(default=None)):
+    """Lisans Merkezi paneli için salt okunur özet (kullanıcı/premium/anahtar sayıları).
+
+    LICENSE_CENTER_SECRET tanımlı değilse veya başlık eşleşmezse uç yokmuş gibi 404 döner.
+    Hiçbir kaydı değiştirmez.
+    """
+    secret = os.getenv("LICENSE_CENTER_SECRET", "")
+    if not secret or not x_center_secret or not hmac.compare_digest(x_center_secret, secret):
+        raise HTTPException(status_code=404, detail="Not Found")
+    summary = await ProfileService.license_center_summary()
+    if summary is None:
+        raise HTTPException(status_code=500, detail="Özet hazırlanamadı.")
+    return summary
 
 @router.post("/activate")
 async def activate_license(payload: LicenseKeyPayload, current_user: Dict[str, Any] = Depends(get_current_user)):
