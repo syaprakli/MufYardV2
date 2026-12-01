@@ -581,6 +581,62 @@ class ProfileService:
             return None
 
     @staticmethod
+    async def license_center_summary() -> Optional[Dict[str, Any]]:
+        """Lisans Merkezi paneli için özet: kullanıcı ve premium sayıları, anahtar durumu, son anahtarlar."""
+        def _iso(v):
+            if v is None:
+                return None
+            return v.isoformat() if hasattr(v, 'isoformat') else str(v)
+
+        try:
+            now = utcnow()
+            profiles = await asyncio.to_thread(lambda: list(db.collection('profiles').stream()))
+            users = len(profiles)
+            premium = 0
+            for doc in profiles:
+                d = doc.to_dict() or {}
+                if not d.get('has_premium_ai'):
+                    continue
+                until = d.get('premium_until')
+                if until:
+                    try:
+                        until_dt = until if hasattr(until, 'tzinfo') else datetime.fromisoformat(str(until).replace('Z', '+00:00'))
+                        if until_dt.tzinfo is None and now.tzinfo is not None:
+                            until_dt = until_dt.replace(tzinfo=now.tzinfo)
+                        if until_dt < now:
+                            continue
+                    except Exception:
+                        pass
+                premium += 1
+
+            key_docs = await asyncio.to_thread(lambda: list(db.collection('license_keys').stream()))
+            keys = []
+            for doc in key_docs:
+                d = doc.to_dict() or {}
+                keys.append({
+                    'key': doc.id,
+                    'is_used': bool(d.get('is_used')),
+                    'used_by_name': d.get('used_by_name'),
+                    'used_by_email': d.get('used_by_email'),
+                    'used_at': _iso(d.get('used_at')),
+                    'expires_at': _iso(d.get('expires_at')),
+                    'duration_label': d.get('duration_label') or ('Sınırsız' if not d.get('duration_months') else f"{d.get('duration_months')} Ay"),
+                    'created_at': _iso(d.get('created_at')) or '',
+                })
+            keys.sort(key=lambda k: k['created_at'], reverse=True)
+            used = sum(1 for k in keys if k['is_used'])
+            return {
+                'generated_at': now.isoformat(),
+                'users': users,
+                'premium_active': premium,
+                'keys': {'total': len(keys), 'used': used, 'unused': len(keys) - used},
+                'recent_keys': keys[:50],
+            }
+        except Exception as e:
+            logger.error(f"Lisans Merkezi özeti hatası: {e}")
+            return None
+
+    @staticmethod
     async def get_all_license_keys() -> List[Dict[str, Any]]:
         """Tüm lisans anahtarlarını listeler."""
         try:
