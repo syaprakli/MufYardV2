@@ -96,7 +96,7 @@ export const AISection: React.FC<AISectionProps> = ({ profile, setProfile }) => 
             <div className="space-y-6">
                 <div className="space-y-2">
                     <h3 className="text-xl font-black font-outfit text-primary tracking-tight">Gemini API Anahtarı</h3>
-                    <p className="text-xs text-slate-500 font-medium">Yapay zeka asistanını kullanmak için kendi Google AI Studio anahtarınızı kullanabilirsiniz.</p>
+                    <p className="text-xs text-slate-500 font-medium">Yapay zeka asistanını kullanmak için kendi Google AI Studio anahtarınızı kullanabilirsiniz. Anahtarınız sunucuda hesabınıza özel saklanır ve yalnızca sizin işlemlerinizde kullanılır.</p>
                 </div>
 
                 <div className="flex gap-3 px-4 py-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300">

@@ -64,7 +64,7 @@ def _build_model(api_key: str, model_name: str, system_instruction: str | None =
 
 async def _get_user_ai_settings(uid: str) -> tuple[str, str, float, str, bool]:
     """Kullanıcının profilindeki AI ayarlarını çeker: api_key, model, temperature, system_prompt, is_premium.
-    Yerel ayarlar (local_settings.json) Firestore'dan gelenlerin üzerini yazar.
+    Kullanıcının ai_settings.json'daki kendi kaydı Firestore'dan gelenlerin üzerine yazar.
     """
     # Varsayılan Değerler
     res_key = ""
@@ -89,9 +89,9 @@ async def _get_user_ai_settings(uid: str) -> tuple[str, str, float, str, bool]:
     except Exception as e:
         logger.error(f"Firestore bağlantı hatası: {e}")
 
-    # 2. Yerel (Local) ayarlara bak ve üzerine yaz
+    # 2. Kullanıcının kendi kayıtlı ayarlarını üzerine yaz
     try:
-        local_data = get_local_ai_settings()
+        local_data = get_local_ai_settings(uid)
         if local_data:
             if local_data.get("gemini_api_key"):
                 res_key = local_data.get("gemini_api_key").strip()

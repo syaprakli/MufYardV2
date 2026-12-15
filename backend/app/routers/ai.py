@@ -61,7 +61,7 @@ async def ai_search(
 # Profil üzerinden kullanıcının AI ayarlarını almak için
 from app.lib.firebase_admin import db as _db
 from app.services.ai_service import _get_user_ai_settings
-from app.lib.local_settings import get_local_ai_settings, save_local_ai_settings
+from app.lib.local_settings import save_local_ai_settings
 
 
 def _normalize_gemini_error(err: Exception) -> tuple[int, str]:
@@ -142,23 +142,8 @@ class AnalyzeLegislationRequest(BaseModel):
 async def get_my_ai_settings(
     current_user: dict = Depends(get_current_user),
 ):
-    """Kullanıcının kendi AI ayarlarını döndürür (key maskelenmiş). Yerel önceliklidir."""
-    # Önce yerel ayarlara bak
-    local_settings = get_local_ai_settings()
-    key = local_settings.get("gemini_api_key")
-    model = local_settings.get("gemini_model")
-    
-    # Yerelde yoksa Firestore'dan çekmeyi deneme
-    has_premium_ai = False
-    if not key:
-        try:
-            # Firestore'dan çek (5 değer döner: key, model, temp, prompt, is_premium)
-            key, firebase_model, _, _, has_premium_ai = await _get_user_ai_settings(current_user["uid"])
-            if not model:
-                model = firebase_model
-        except Exception as e:
-            logger.warning(f"Firestore AI ayarları çekilemedi: {e}")
-            key, model = None, None
+    """Kullanıcının kendi AI ayarlarını döndürür (key maskelenmiş)."""
+    key, model, _, _, has_premium_ai = await _get_user_ai_settings(current_user["uid"])
 
     masked = ""
     if key:
@@ -252,7 +237,7 @@ async def set_gemini_key(
     request: SetKeyRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """Kullanıcının kendi Gemini API anahtarını YEREL dosyaya kaydeder."""
+    """Kullanıcının kendi Gemini API anahtarını yalnızca onun hesabı için kaydeder."""
     import asyncio as _aio
     try:
         key = request.gemini_api_key.strip()
@@ -261,14 +246,14 @@ async def set_gemini_key(
 
         model_val = request.gemini_model.strip() or "gemini-2.0-flash"
         
-        # 1. Yerel dosyaya kaydet (Öncelikli ve Güvenli)
-        success = save_local_ai_settings({
+        # 1. Kullanıcıya özel kaydet (başka kullanıcılar bu anahtarı kullanamaz)
+        success = save_local_ai_settings(current_user["uid"], {
             "gemini_api_key": key,
             "gemini_model": model_val
         })
         
         if not success:
-            raise HTTPException(status_code=500, detail="Yerel ayarlar kaydedilemedi.")
+            raise HTTPException(status_code=500, detail="AI ayarları kaydedilemedi.")
 
         # 2. Firestore'u sadece model bilgisi için isteğe bağlı güncelle (opsiyonel)
         # Ama anahtarı artık Firestore'a göndermiyoruz (GÜVENLİK)
@@ -279,7 +264,7 @@ async def set_gemini_key(
             "ai_model": model_val
         })
 
-        return {"status": "success", "message": "API anahtarınız bilgisayarınıza (yerel) kaydedildi."}
+        return {"status": "success", "message": "API anahtarınız hesabınıza kaydedildi; yalnızca sizin işlemlerinizde kullanılır."}
     except HTTPException:
         raise
     except HTTPException:
