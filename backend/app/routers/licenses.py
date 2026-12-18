@@ -26,12 +26,13 @@ def _require_center(x_center_secret: Optional[str]) -> None:
 
 
 class CenterAnnouncement(BaseModel):
-    action: Literal["publish", "withdraw"] = "publish"
+    action: Literal["publish", "withdraw", "test"] = "publish"
     id: str = Field(pattern=r"^[A-Za-z0-9_-]{4,40}$")
     title: str = Field(default="", max_length=80)
     body: str = Field(default="", max_length=600)
     until: Optional[int] = None  # milisaniye; bu andan sonra listede görünmez
     push: bool = True
+    email: str = Field(default="", max_length=200)  # yalnızca "test": kimin telefonuna
 
 
 @router.post("/center-announce")
@@ -43,6 +44,8 @@ async def license_center_announce(payload: CenterAnnouncement, x_center_secret: 
     title, body = payload.title.strip(), payload.body.strip()
     if not title or not body:
         raise HTTPException(status_code=400, detail="Başlık ve mesaj gerekli.")
+    if payload.action == "test":
+        return {"status": "success", **await PushService.send_test(payload.email, title, body)}
     return {"status": "success", **await PushService.announce(payload.id, title, body, payload.until, payload.push)}
 
 

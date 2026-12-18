@@ -165,6 +165,18 @@ class PushTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/notifications/").json(), [])
         self.assertEqual(self._announce(title="  ").status_code, 400)
 
+    def test_trial_goes_to_one_person_and_is_not_listed(self):
+        self.db.data["profiles"]["ayse"]["email"] = "Ayse@ornek.com"
+        self._register("ayse", TOKEN_A)
+        self._register("ali", TOKEN_B)
+        r = self._announce(action="test", email="ayse@ornek.com ").json()
+        self.assertEqual((r["found"], r["devices"], r["sent"]), (True, 1, 1))
+        self.assertEqual(self.sent[0].tokens, [TOKEN_A])
+        self.assertEqual(self.db.data.get("notifications", {}), {})
+        for email in ("yok@ornek.com", ""):
+            self.assertFalse(self._announce(action="test", email=email).json()["found"])
+        self.assertEqual(len(self.sent), 1)
+
     def test_push_failure_still_publishes(self):
         self._register("ayse", TOKEN_A)
         with patch.object(messaging, "send_each_for_multicast", side_effect=RuntimeError("fcm")):

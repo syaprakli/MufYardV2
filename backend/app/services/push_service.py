@@ -175,6 +175,25 @@ class PushService:
         return {"users": len(created), "devices": devices, "sent": sent, "push": state}
 
     @staticmethod
+    async def send_test(email: str, title: str, message: str) -> Dict[str, Any]:
+        """Duyuruyu herkese göndermeden önce tek kişinin telefonlarında dener; listeye yazılmaz."""
+        wanted = email.strip().lower()
+
+        def _work():
+            uids = {d.id for d in db.collection("profiles").stream()
+                    if wanted and str((d.to_dict() or {}).get("email") or "").strip().lower() == wanted}
+            tokens = []
+            for uid in uids:
+                for d in db.collection(COLLECTION).where("user_id", "==", uid).stream():
+                    token = (d.to_dict() or {}).get("token")
+                    if token:
+                        tokens.append(token)
+            return {"found": bool(uids), "devices": len(tokens),
+                    "sent": PushService._send(tokens, title, message, "/notifications", "duyurular")}
+
+        return await asyncio.to_thread(_work)
+
+    @staticmethod
     async def withdraw(announce_id: str) -> int:
         """Duyuruyu herkesin bildirim listesinden kaldırır."""
         def _work():
