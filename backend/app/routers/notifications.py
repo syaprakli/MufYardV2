@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Depends, Query
 from typing import List, Dict, Any, Optional
+from pydantic import BaseModel, Field
 from app.services.notification_service import NotificationService
+from app.services.push_service import PushService
 import json
 import asyncio
 from firebase_admin import auth as firebase_auth
@@ -88,6 +90,24 @@ async def get_notifications(
         raise
     except Exception:
         raise HTTPException(status_code=500, detail="Bildirimler alınırken bir hata oluştu.")
+
+class DevicePayload(BaseModel):
+    token: str = Field(min_length=20, max_length=4096)
+    platform: str = Field(default="android", max_length=20)
+
+
+@router.post("/devices")
+async def register_device(payload: DevicePayload, current_user: Dict[str, Any] = Depends(get_current_user)):
+    """Telefon uygulaması, oturum açan kişinin bildirim adresini kaydeder."""
+    await PushService.register_device(current_user["uid"], payload.token, payload.platform)
+    return {"status": "success"}
+
+
+@router.post("/devices/unregister")
+async def unregister_device(payload: DevicePayload, current_user: Dict[str, Any] = Depends(get_current_user)):
+    removed = await PushService.unregister_device(current_user["uid"], payload.token)
+    return {"status": "success", "removed": removed}
+
 
 @router.patch("/{notification_id}/read")
 async def mark_notification_read(notification_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):

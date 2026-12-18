@@ -1,20 +1,49 @@
 from fastapi import APIRouter, HTTPException, Depends, Header
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 import hmac
 import os
 from app.services.profile_service import ProfileService
+from app.services.push_service import PushService
 from app.lib.auth import get_current_user, require_founder_admin
 import logging
 
 logger = logging.getLogger(__name__)
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class LicenseKeyPayload(BaseModel):
     key: Optional[str] = None
     license_key: Optional[str] = None
 
 router = APIRouter(tags=["Licenses"])
+
+
+def _require_center(x_center_secret: Optional[str]) -> None:
+    """Yalnızca Lisans Merkezi: gizli sözcük tanımsızsa veya eşleşmezse uç yokmuş gibi 404."""
+    secret = os.getenv("LICENSE_CENTER_SECRET", "")
+    if not secret or not x_center_secret or not hmac.compare_digest(x_center_secret.encode(), secret.encode()):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+class CenterAnnouncement(BaseModel):
+    action: Literal["publish", "withdraw"] = "publish"
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{4,40}$")
+    title: str = Field(default="", max_length=80)
+    body: str = Field(default="", max_length=600)
+    until: Optional[int] = None  # milisaniye; bu andan sonra listede görünmez
+    push: bool = True
+
+
+@router.post("/center-announce")
+async def license_center_announce(payload: CenterAnnouncement, x_center_secret: Optional[str] = Header(default=None)):
+    """Lisans Merkezi panelindeki "Duyuru / Bildirim Gönder": herkesin bildirimine ve telefonuna."""
+    _require_center(x_center_secret)
+    if payload.action == "withdraw":
+        return {"status": "success", "removed": await PushService.withdraw(payload.id)}
+    title, body = payload.title.strip(), payload.body.strip()
+    if not title or not body:
+        raise HTTPException(status_code=400, detail="Başlık ve mesaj gerekli.")
+    return {"status": "success", **await PushService.announce(payload.id, title, body, payload.until, payload.push)}
 
 
 @router.get("/center-summary")
@@ -24,9 +53,7 @@ async def license_center_summary(x_center_secret: Optional[str] = Header(default
     LICENSE_CENTER_SECRET tanımlı değilse veya başlık eşleşmezse uç yokmuş gibi 404 döner.
     Hiçbir kaydı değiştirmez.
     """
-    secret = os.getenv("LICENSE_CENTER_SECRET", "")
-    if not secret or not x_center_secret or not hmac.compare_digest(x_center_secret, secret):
-        raise HTTPException(status_code=404, detail="Not Found")
+    _require_center(x_center_secret)
     summary = await ProfileService.license_center_summary()
     if summary is None:
         raise HTTPException(status_code=500, detail="Özet hazırlanamadı.")

@@ -1,10 +1,12 @@
 import asyncio
+import time
 from datetime import datetime, timedelta
 from typing import List, Dict, Any, Optional
 from app.lib.firebase_admin import db
 from app.schemas.notification import NotificationCreate
 from app.services.email_service import EmailService
 from app.services.profile_service import ProfileService
+from app.services.push_service import PushService
 from app.lib.timeutil import utcnow
 
 class NotificationService:
@@ -21,6 +23,9 @@ class NotificationService:
         
         # E-posta Bildirimi Gönderme Mantığı
         asyncio.create_task(NotificationService._handle_email_notification(new_notif))
+
+        # Telefon uygulaması (kapalıyken de ulaşır)
+        asyncio.create_task(PushService.notify_user(new_notif))
         
         # Real-time WebSocket Bildirimi
         try:
@@ -106,9 +111,12 @@ class NotificationService:
         
         docs = await asyncio.to_thread(lambda: list(query.stream()))
         
+        now_ms = time.time() * 1000
         notifications = []
         for doc in docs:
             item = doc.to_dict()
+            if item.get('expires_ms') and item['expires_ms'] < now_ms:
+                continue  # gösterim süresi biten duyuru
             item['id'] = doc.id
             notifications.append(item)
             
