@@ -52,6 +52,17 @@ class FakeDoc:
         self.store[self.id] = {**(self.store.get(self.id) or {}), **data} if merge else dict(data)
 
 
+class FakeQuery:
+    def __init__(self, store, field, op, value):
+        self.store, self.hit = store, (lambda d: d.get(field) in value) if op == "in" else (lambda d: d.get(field) == value)
+
+    def limit(self, _n):
+        return self
+
+    def stream(self):
+        return iter([FakeDoc(self.store, k) for k, d in self.store.items() if self.hit(d)])
+
+
 class FakeDb:
     def __init__(self, **collections):
         self.data = collections
@@ -62,6 +73,9 @@ class FakeDb:
         class Col:
             def stream(self):
                 return iter([FakeDoc(store, k) for k in store])
+
+            def where(self, field, op, value):
+                return FakeQuery(store, field, op, value)
 
             def document(self, doc_id):
                 return FakeDoc(store, doc_id)
@@ -175,6 +189,35 @@ class MoveTests(unittest.TestCase):
         with patch("app.services.profile_service.db", self.db), patch.object(ProfileService, "_get_founder_emails", return_value={"c@d.e"}):
             asyncio.run(ProfileService.get_profile("u2", email="c@d.e", email_verified=True))
         self.assertIsNone(users["u2"]["premium_until"])
+
+    def test_no_second_profile_for_the_same_person(self):
+        users = self.db.data["profiles"]
+        users["u4"] = {"full_name": "Ece Su", "email": "Ece.SU@x.gov.tr", "verified": True}
+        self.db.data["inspectors"] = {"i1": {"name": "Ece Su", "email": "Ece.SU@x.gov.tr"}}
+        before = set(users)
+        get = lambda *a, **kw: asyncio.run(ProfileService.get_profile(*a, **kw))
+        with patch("app.services.profile_service.db", self.db):
+            self.assertEqual(get("Ece.SU@x.gov.tr", create=True)["uid"], "u4")  # e-posta ile sorgu gerçek kaydı bulur
+            self.assertEqual(get("yok@x.gov.tr", create=True)["email"], "yok@x.gov.tr")
+            self.assertTrue(get("silinmis-uid"))  # başkası sorunca kayıt açılmaz
+            self.assertEqual(set(users), before)
+            get("u5", email="ece@mail.com", full_name="Ece Su", create=True)  # başka mail ile kendi girişi
+            self.assertEqual(users["u5"]["email"], "ece@mail.com")
+            get("u6", email="yeni@mail.com", create=True)
+            self.assertEqual(users["u6"]["email"], "yeni@mail.com")
+
+    def test_unreadable_profile_is_not_overwritten(self):
+        users = self.db.data["profiles"]
+        users["u2"]["theme"] = "kendi"
+        with patch("app.services.profile_service.db", self.db), patch.object(FakeDoc, "get", side_effect=RuntimeError("kota")):
+            asyncio.run(ProfileService.get_profile("u2", email="c@d.e", create=True))
+        self.assertEqual(users["u2"]["theme"], "kendi")
+
+    def test_user_list_tells_which_record_can_sign_in(self):
+        with patch.object(license_center, "_login_accounts", return_value={"u1": {"email": "giris@b.c", "last_seen": 5}}):
+            res = {u["uid"]: u for u in self.client.get("/api/licenses/center-users", headers=SECRET).json()["users"]}
+        self.assertEqual((res["u1"]["login"], res["u1"]["login_email"], res["u1"]["last_seen"]), (True, "giris@b.c", 5))
+        self.assertFalse(res["u2"]["login"])
 
     def test_licence_page_points_to_the_center(self):
         self.assertIsNone(self.client.get("/api/licenses/mode").json()["center_panel"])

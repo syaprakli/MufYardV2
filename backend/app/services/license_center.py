@@ -57,11 +57,30 @@ def _iso(ms: Optional[int]) -> Optional[str]:
     return None if ms is None else datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat()
 
 
+def _login_accounts() -> Optional[Dict[str, Dict[str, Any]]]:
+    """Firebase giriş hesapları: uid -> {email, last_seen}. Alınamazsa None (liste yine gösterilir)."""
+    try:
+        from firebase_admin import auth as firebase_auth
+        accounts = {}
+        for u in firebase_auth.list_users().iterate_all():
+            meta = u.user_metadata
+            seen = max(meta.last_sign_in_timestamp or 0, getattr(meta, "last_refresh_timestamp", None) or 0)
+            accounts[u.uid] = {"email": u.email or "", "last_seen": seen or None}
+        return accounts
+    except Exception as e:
+        logger.warning(f"Giriş hesapları alınamadı: {e}")
+        return None
+
+
 async def list_users() -> List[Dict[str, Any]]:
-    docs = await asyncio.to_thread(lambda: list(db.collection("profiles").stream()))
+    docs, logins = await asyncio.gather(
+        asyncio.to_thread(lambda: list(db.collection("profiles").stream())),
+        asyncio.to_thread(_login_accounts),
+    )
     users = []
     for doc in docs:
         d = doc.to_dict() or {}
+        login = (logins or {}).get(doc.id)
         users.append({
             "uid": doc.id,
             "name": d.get("full_name") or "",
@@ -69,6 +88,10 @@ async def list_users() -> List[Dict[str, Any]]:
             "premium": bool(d.get("has_premium_ai")),
             "until": until_ms(d.get("premium_until")),
             "label": d.get("premium_type") or "",
+            "login": None if logins is None else login is not None,  # bu kayıtla girilebilen bir hesap var mı
+            "login_email": (login or {}).get("email") or "",
+            "last_seen": (login or {}).get("last_seen"),
+            "created_at": until_ms(d.get("created_at")),
         })
     return users
 

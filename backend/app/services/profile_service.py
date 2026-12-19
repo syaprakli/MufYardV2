@@ -94,7 +94,23 @@ class ProfileService:
         return signed_url
 
     @staticmethod
-    async def get_profile(uid: str, email: Optional[str] = None, full_name: Optional[str] = None, email_verified: bool = False) -> Optional[Dict[str, Any]]:
+    async def _profiles_with_email(email: str) -> List[Any]:
+        """Bu e-postayla kayıtlı profiller (kayıtlarda büyük harfli yazılmış olabilir)."""
+        variants = list({email.strip(), email.strip().lower()})
+        try:
+            query = db.collection('profiles').where('email', 'in', variants).limit(5)
+            return await asyncio.to_thread(lambda: list(query.stream()))
+        except Exception as e:
+            logger.warning(f"E-posta ile profil aranamadı: {e}")
+            return []
+
+    @staticmethod
+    async def get_profile(uid: str, email: Optional[str] = None, full_name: Optional[str] = None, email_verified: bool = False, create: bool = False) -> Optional[Dict[str, Any]]:
+        """Profili getirir. Kayıt yoksa yalnızca create=True ise (kişi kendi hesabıyla girdiğinde) açılır.
+
+        Başkası sorarken (bildirim, davet, yönetim) kayıt açılmaz: silinmiş hesaplar ve uid yerine
+        e-posta ile yapılan sorgular yüzünden aynı kişi için fazladan profil oluşuyordu.
+        """
         try:
             doc_ref = db.collection('profiles').document(uid)
             doc = await asyncio.to_thread(doc_ref.get)
@@ -102,6 +118,7 @@ class ProfileService:
             logger.error(f"Firestore Quota Error: {e}")
             # Fallback will be handled at the end of method
             doc = type('obj', (object,), {'exists': False})
+            create = False  # okunamayan kayıt "yok" sayılıp varsayılanlarla ezilmesin
 
         
         profile_data = None
@@ -116,9 +133,17 @@ class ProfileService:
                 return ProfileService._sign_profile_avatar(profile_data)
             
             # Doğrulanmamışsa veya ismi genel ise aşağıda 'Discovery' mantığına devam et
+        elif "@" in uid:
+            # uid yerine e-posta verilmiş: o kişinin gerçek kaydı varsa onu döndür
+            same = await ProfileService._profiles_with_email(uid)
+            if same:
+                return ProfileService._sign_profile_avatar({**(same[0].to_dict() or {}), "uid": same[0].id})
+            create = False
+        may_save = bool(profile_data) or create
 
         # Discovery logic
         inspector_match = None
+        name_only = False  # müfettiş yalnızca adından bulundu
         search_email = (email or (uid if "@" in uid else None))
         if search_email:
             search_email = search_email.lower().strip()
@@ -158,6 +183,7 @@ class ProfileService:
                 for insp in all_inspectors:
                     if clean_name(insp.get('name', '')) == cleaned_search:
                         inspector_match = insp
+                        name_only = True
                         break
         except Exception as e:
             logger.warning(f"Firestore Discovery error (Quota?): {e}")
@@ -181,14 +207,21 @@ class ProfileService:
                 for insp in all_inspectors:
                     if clean_name(insp.get('name', '')) == cleaned_search:
                         inspector_match = insp
+                        name_only = True
                         break
 
         if inspector_match:
+            # Başka mail ile giren ama adı müfettiş listesinde olan kişi: o mail başka bir kayıttaysa
+            # ikinci kez yazılmaz, kişinin kendi giriş maili kullanılır.
+            inspector_email = inspector_match.get('email')
+            if name_only and search_email and not (profile_data or {}).get('email') and inspector_email:
+                if any(d.id != uid for d in await ProfileService._profiles_with_email(inspector_email)):
+                    inspector_email = search_email
             merged_emails = ProfileService._merge_emails(
                 (profile_data or {}).get('emails', []),
                 (profile_data or {}).get('email'),
                 search_email,
-                inspector_match.get('email')
+                inspector_email
             )
             base_profile = dict(profile_data or {})
             base_full_name = (base_profile.get('full_name') or '').strip()
@@ -199,7 +232,7 @@ class ProfileService:
                 "uid": uid,
                 "full_name": base_full_name if base_full_name and not base_is_generic else inspector_match.get('name', base_full_name or "Kullanıcı"),
                 "title": (base_profile.get('title') or '').strip() or inspector_match.get('title', "Müfettiş"),
-                "email": (base_profile.get('email') or '').strip() or inspector_match.get('email', search_email or ""),
+                "email": (base_profile.get('email') or '').strip() or inspector_email or search_email or "",
                 "emails": merged_emails,
                 "phone": (base_profile.get('phone') or '').strip() or inspector_match.get('phone', ""),
                 "institution": (base_profile.get('institution') or '').strip() or "Gençlik ve Spor Bakanlığı",
@@ -239,6 +272,9 @@ class ProfileService:
                     # Veritabanındaki mevcut durumu koru (Sadece kurucular zorla admin yapılır)
                     new_data["role"] = profile_data.get("role", "user")
                     new_data["has_premium_ai"] = profile_data.get("has_premium_ai", False)
+
+            if not may_save:
+                return ProfileService._sign_profile_avatar(new_data)
 
             try:
                 await asyncio.to_thread(lambda: doc_ref.set(new_data, merge=True))
@@ -318,6 +354,9 @@ class ProfileService:
             "updated_at": utcnow()
         }
         
+        if not may_save:
+            return ProfileService._sign_profile_avatar(default_profile)
+
         try:
             await asyncio.to_thread(lambda: doc_ref.set(default_profile))
             
@@ -343,7 +382,7 @@ class ProfileService:
         doc_ref = db.collection('profiles').document(uid)
         exists = await asyncio.to_thread(lambda: doc_ref.get().exists)
         if not exists:
-            await ProfileService.get_profile(uid) # Initialize if not exists
+            await ProfileService.get_profile(uid, create="@" not in uid)  # ilk kayıt
             
         update_data = {
             k: v for k, v in profile_update.model_dump(exclude_unset=True).items()

@@ -69,7 +69,7 @@ async def get_profile(
 ):
     caller_email_verified = bool(current_user.get("email_verified", False)) if current_user.get("uid") == uid else False
     verified_email = current_user.get("email") if (current_user.get("uid") == uid and current_user.get("email")) else email
-    profile = await ProfileService.get_profile(uid, verified_email, full_name, email_verified=caller_email_verified)
+    profile = await ProfileService.get_profile(uid, verified_email, full_name, email_verified=caller_email_verified, create=current_user.get("uid") == uid)
     if not profile:
         raise HTTPException(status_code=404, detail="Profil bulunamadı.")
     return profile
