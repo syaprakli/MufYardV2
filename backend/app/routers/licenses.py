@@ -2,8 +2,10 @@ from fastapi import APIRouter, HTTPException, Depends, Header
 from typing import Any, Dict, List, Literal, Optional
 import hmac
 import os
+from urllib.parse import urlsplit
 from app.services.profile_service import ProfileService
 from app.services.push_service import PushService
+from app.services import license_center
 from app.lib.auth import get_current_user, require_founder_admin
 import logging
 
@@ -62,6 +64,36 @@ async def license_center_summary(x_center_secret: Optional[str] = Header(default
         raise HTTPException(status_code=500, detail="Özet hazırlanamadı.")
     return summary
 
+class CenterPremium(BaseModel):
+    uid: str = Field(min_length=1, max_length=128, pattern=r"^[^/]+$")
+    active: bool
+    until: Optional[int] = None  # milisaniye; None = sınırsız
+    label: str = Field(default="", max_length=40)
+
+
+@router.get("/center-users")
+async def license_center_users(x_center_secret: Optional[str] = Header(default=None)):
+    """Lisans Merkezi'ndeki kullanıcı listesi. "center": anahtarları artık merkez mi doğruluyor."""
+    _require_center(x_center_secret)
+    return {"center": bool(license_center.center_url()), "users": await license_center.list_users()}
+
+
+@router.get("/center-keys")
+async def license_center_keys(x_center_secret: Optional[str] = Header(default=None)):
+    """Anahtarların Lisans Merkezi'ne kopyalanması için; hiçbir kaydı değiştirmez."""
+    _require_center(x_center_secret)
+    return {"keys": await license_center.list_keys()}
+
+
+@router.post("/center-premium")
+async def license_center_premium(payload: CenterPremium, x_center_secret: Optional[str] = Header(default=None)):
+    """Lisans Merkezi panelinden premium verme, uzatma ve kaldırma."""
+    _require_center(x_center_secret)
+    if not await license_center.set_premium(payload.uid, payload.active, payload.until, payload.label):
+        raise HTTPException(status_code=400, detail="Kullanıcı bulunamadı.")
+    logger.info(f"Lisans Merkezi premium değişikliği: uid={payload.uid}, active={payload.active}")
+    return {"status": "success"}
+
 @router.post("/activate")
 async def activate_license(payload: LicenseKeyPayload, current_user: Dict[str, Any] = Depends(get_current_user)):
     uid = current_user.get("uid")
@@ -73,6 +105,13 @@ async def activate_license(payload: LicenseKeyPayload, current_user: Dict[str, A
         logger.error("Eksik bilgi: UID veya Key yok.")
         raise HTTPException(status_code=400, detail="Lisans anahtarı gereklidir.")
         
+    if license_center.center_url():
+        try:
+            await license_center.activate(uid, license_key)
+        except license_center.LicenseCenterError as e:
+            raise HTTPException(status_code=e.status, detail=str(e))
+        return {"status": "success", "message": "Lisans başarıyla aktifleştirildi."}
+
     try:
         logger.info("ProfileService.activate_premium çağrılıyor...")
         success = await ProfileService.activate_premium(uid, license_key)
@@ -90,6 +129,18 @@ async def activate_license(payload: LicenseKeyPayload, current_user: Dict[str, A
         logger.error(f"Lisans aktivasyonunda beklenmedik hata: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail="Lisans aktivasyonu sırasında bir hata oluştu.")
 
+def _refuse_if_moved() -> None:
+    if license_center.center_url():
+        raise HTTPException(status_code=409, detail="Anahtarlar artık Lisans Merkezi'nden yönetiliyor.")
+
+
+@router.get("/mode")
+async def license_mode(current_user: Dict[str, Any] = Depends(require_founder_admin)):
+    """Kurucu Paneli: lisanslar Lisans Merkezi'ne taşındıysa panelin adresi."""
+    url = urlsplit(license_center.center_url())
+    return {"center_panel": f"{url.scheme}://{url.netloc}/admin" if url.netloc else None}
+
+
 @router.get("/list")
 async def get_licenses(current_user: Dict[str, Any] = Depends(require_founder_admin)):
     keys = await ProfileService.get_all_license_keys()
@@ -102,6 +153,7 @@ class GenerateLicensePayload(BaseModel):
 
 @router.post("/generate")
 async def generate_license(payload: GenerateLicensePayload, current_user: Dict[str, Any] = Depends(require_founder_admin)):
+    _refuse_if_moved()
     key = await ProfileService.generate_license_key(duration_months=payload.duration_months)
     if not key:
         raise HTTPException(status_code=500, detail="Lisans üretilemedi (Veritabanı hatası).")
@@ -113,11 +165,13 @@ class BulkDeletePayload(BaseModel):
 @router.post("/bulk-delete")
 @router.post("/bulk-delete/")
 async def bulk_delete_licenses(payload: BulkDeletePayload, current_user: Dict[str, Any] = Depends(require_founder_admin)):
+    _refuse_if_moved()
     results = await ProfileService.bulk_delete_licenses(payload.keys)
     return results
 
 @router.delete("/{key}")
 async def delete_license(key: str, current_user: Dict[str, Any] = Depends(require_founder_admin)):
+    _refuse_if_moved()
     success = await ProfileService.delete_license_key(key)
     if not success:
         raise HTTPException(status_code=400, detail="Lisans silinemedi veya zaten kullanılmış.")

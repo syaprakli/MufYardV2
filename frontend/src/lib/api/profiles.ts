@@ -161,6 +161,14 @@ export async function fetchLicenses(): Promise<any[]> {
     return response.json();
 }
 
+/** Lisanslar Lisans Merkezi'ne taşındıysa oradaki panelin adresi, yoksa null. */
+export async function fetchLicenseCenterPanel(): Promise<string | null> {
+    const headers = await getAuthHeaders();
+    const response = await fetchWithTimeout(`${API_BASE_URL}/licenses/mode`, { headers });
+    if (!response.ok) return null;
+    return (await response.json()).center_panel || null;
+}
+
 export async function generateLicense(duration_months: number = 0): Promise<{key: string}> {
     const headers = await getAuthHeaders({ "Content-Type": "application/json" });
     const response = await fetchWithTimeout(`${API_BASE_URL}/licenses/generate`, {

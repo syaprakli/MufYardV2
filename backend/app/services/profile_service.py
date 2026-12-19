@@ -274,8 +274,9 @@ class ProfileService:
                 user_email_normalized = (profile_data.get('email') or search_email or '').lower().strip()
                 
                 if email_verified and user_email_normalized in _premium_emails:
-                    if profile_data.get('role') != 'admin' or profile_data.get('has_premium_ai') != True:
+                    if profile_data.get('role') != 'admin' or profile_data.get('has_premium_ai') != True or profile_data.get('premium_until'):
                         await asyncio.to_thread(lambda: doc_ref.update({
+                            "premium_until": None,  # kurucu süreli olmaz
                             "role": "admin",
                             "has_premium_ai": True,
                             "premium_type": "Sınırsız",
@@ -284,6 +285,7 @@ class ProfileService:
                         profile_data['role'] = 'admin'
                         profile_data['has_premium_ai'] = True
                         profile_data['premium_type'] = "Sınırsız"
+                        profile_data['premium_until'] = None
             except: pass 
             return ProfileService._sign_profile_avatar(profile_data)
 
@@ -360,7 +362,15 @@ class ProfileService:
             update_data['emails'] = merged_emails
 
         update_data['updated_at'] = utcnow()
-        
+
+        # Panelden PRO açılır/kapatılırken eski bitiş tarihi kalmasın: süre uygulandığında premium hemen kapanırdı
+        if 'has_premium_ai' in update_data and 'premium_until' not in update_data:
+            from app.services.license_center import is_expired
+            if not update_data['has_premium_ai']:
+                update_data.update(premium_until=None, premium_type=None)
+            elif not current.get('has_premium_ai') or is_expired(current):
+                update_data.update(premium_until=None, premium_type="Sınırsız")
+
         # Eğer has_premium_ai False yapılıyorsa, kullanılan lisansı boşa çıkar
         if update_data.get('has_premium_ai') == False:
             try:
@@ -627,6 +637,7 @@ class ProfileService:
             used = sum(1 for k in keys if k['is_used'])
             return {
                 'generated_at': now.isoformat(),
+                'center': bool(os.getenv('LICENSE_CENTER_URL', '').strip()),
                 'users': users,
                 'premium_active': premium,
                 'keys': {'total': len(keys), 'used': used, 'unused': len(keys) - used},

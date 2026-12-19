@@ -9,7 +9,7 @@ import { cn } from "../lib/utils";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { 
-    fetchLicenses, generateLicense, deleteLicense, 
+    fetchLicenses, fetchLicenseCenterPanel, generateLicense, deleteLicense, 
     bulkDeleteLicenses, resetTrial, cancelPremium 
 } from "../lib/api/profiles";
 import { useAuth } from "../lib/hooks/useAuth";
@@ -35,6 +35,7 @@ export default function AdminLicenses() {
     }, [isFounder, user, navigate]);
 
     const [licenses, setLicenses] = useState<any[]>([]);
+    const [centerPanel, setCenterPanel] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [generating, setGenerating] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
@@ -47,6 +48,7 @@ export default function AdminLicenses() {
 
     useEffect(() => {
         loadLicenses();
+        fetchLicenseCenterPanel().then(setCenterPanel).catch(() => undefined);
     }, []);
 
     const loadLicenses = async () => {
@@ -235,6 +237,19 @@ export default function AdminLicenses() {
     }, [currentPage, totalPages]);
 
     if (!isFounder && user) return null;
+
+    if (centerPanel) return (
+        <div className="p-8 max-w-2xl mx-auto">
+            <Card className="p-8 space-y-4">
+                <h1 className="text-2xl font-black">Lisanslar Lisans Merkezi'ne taşındı</h1>
+                <p className="text-sm">Anahtar üretme, premium verme, uzatma ve kaldırma artık oradan yapılıyor.</p>
+                <div className="flex gap-3">
+                    <Button onClick={() => window.open(centerPanel, "_blank", "noopener")}>Lisans Merkezi'ni aç</Button>
+                    <Button variant="outline" onClick={() => navigate("/admin")}>Geri</Button>
+                </div>
+            </Card>
+        </div>
+    );
 
     return (
         <div className="p-8 space-y-8 max-w-7xl mx-auto animate-in fade-in duration-700">

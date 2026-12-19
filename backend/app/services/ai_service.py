@@ -16,6 +16,7 @@ from app.config import settings, BASE_DIR
 from app.lib.firebase_admin import db, bucket
 from app.lib.local_settings import get_local_ai_settings
 from app.services.audit_service import AuditService
+from app.services.license_center import has_premium
 from app.services.ai_actions import AI_TOOLS, execute_action
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -83,7 +84,7 @@ async def _get_user_ai_settings(uid: str) -> tuple[str, str, float, str, bool]:
             res_model = (data.get("gemini_model") or data.get("ai_model") or res_model).strip()
             res_temp = float(data.get("ai_temperature") or res_temp)
             res_sp = (data.get("ai_system_prompt") or "").strip()
-            res_premium = bool(data.get("has_premium_ai") or False)
+            res_premium = has_premium(data)
     except (KeyError, ValueError, TypeError) as e:
         logger.warning(f"AI ayarları Firestore'dan alınırken veri hatası: {e}")
     except Exception as e:

@@ -212,7 +212,7 @@ export default function Settings({ initialTab }: { initialTab?: string }) {
                                             const fresh = await fetchProfile(user!.uid);
                                             setProfile(fresh);
                                         }
-                                    } else { throw new Error("Hatalı anahtar"); }
+                                    } else { throw new Error((await res.json().catch(() => null))?.detail || "Hatalı anahtar"); }
                                 } catch (e:any) { toast.error(e.message); } finally { setActivatingLicense(false); }
                             }}
                         />
